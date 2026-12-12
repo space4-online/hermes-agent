@@ -83,6 +83,11 @@ jobs:
     runs-on: ubuntu-latest
     environment: hermes-product
     steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
       - name: Copy compose file to server
         if: ${{ github.triggering_actor == 'paladnix' }}
         uses: appleboy/scp-action@master
