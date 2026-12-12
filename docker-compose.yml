@@ -32,6 +32,10 @@
 #
 services:
   mysql:
+    # 2026-11-16 迁移后 hermes 使用外部 codeshark-mysql，此服务为历史遗留：
+    # 仅绑 127.0.0.1:3306，与 codeshark-mysql（0.0.0.0:3306）冲突。
+    # 通过 profiles 隔离，默认 up 不参与；需要时 -p mysql 显式启用。
+    profiles: ["mysql"]
     image: ${MYSQL_IMAGE:-crpi-vz0a3h0d9w77e3sp.cn-shanghai.personal.cr.aliyuncs.com/my_workflow/mysql:8.0}
     container_name: hermes-mysql
     restart: unless-stopped
@@ -84,9 +88,9 @@ services:
     # 会话关闭通知来不及发出，重启后无法自动恢复被打断的任务。
     stop_grace_period: 200s
     network_mode: host
-    depends_on:
-      mysql:
-        condition: service_healthy
+    # 不再 depends_on mysql：hermes 走 host 网络访问外部 codeshark-mysql
+    # （127.0.0.1:3306）。compose 内 mysql 服务是 2026-11-16 迁移前遗留
+    # （profiles: ["mysql"]），默认不参与，避免与 codeshark-mysql 争 3306。
     env_file:
       # 提供 MYSQL_USER / MYSQL_PASSWORD / MYSQL_DATABASE 以供下方变量展开
       - /home/server/env/hermes.env
