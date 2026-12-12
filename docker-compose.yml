@@ -56,6 +56,8 @@ services:
 
   gateway:
     build:
+      # 本地调试可 compose build；CI/服务器部署走 image（ACR）+ --no-build，
+      # 服务器上不再做任何构建（2026-12-12 改造，见 build-deploy-server.yml）
       context: .
       # 本机持续构建场景：依靠 BuildKit builder cache + Dockerfile 里的
       # --mount=type=cache,target=/root/.cache/uv 即可跨构建复用；不需要
@@ -74,7 +76,7 @@ services:
         UV_IMAGE: ${UV_IMAGE:-crpi-vz0a3h0d9w77e3sp.cn-shanghai.personal.cr.aliyuncs.com/my_workflow/ghcr.io-astral-sh-uv:0.11.6-python3.13-trixie}
         GOSU_IMAGE: ${GOSU_IMAGE:-crpi-vz0a3h0d9w77e3sp.cn-shanghai.personal.cr.aliyuncs.com/my_workflow/tianon-gosu:1.19-trixie}
         DEBIAN_IMAGE: ${DEBIAN_IMAGE:-crpi-vz0a3h0d9w77e3sp.cn-shanghai.personal.cr.aliyuncs.com/my_workflow/debian:13.4}
-    image: hermes-agent
+    image: ${HERMES_IMAGE:-crpi-vz0a3h0d9w77e3sp.cn-shanghai.personal.cr.aliyuncs.com/my_workflow/hermes-agent:latest}
     container_name: hermes
     restart: unless-stopped
     # gateway drain（restart_drain_timeout 默认 180s）需要 docker stop 留足时间：
@@ -156,7 +158,7 @@ services:
         hard: 524288
 
   dashboard:
-    image: hermes-agent
+    image: ${HERMES_IMAGE:-crpi-vz0a3h0d9w77e3sp.cn-shanghai.personal.cr.aliyuncs.com/my_workflow/hermes-agent:latest}
     container_name: hermes-dashboard
     restart: unless-stopped
     network_mode: host

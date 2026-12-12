@@ -1,13 +1,16 @@
 # Hermes Agent Docker 化部署（生产）：
-#   GH Actions 打包仓库 → scp 到服务器 → 服务器本地 docker compose build → 重启 gateway
+#   GH Actions 构建镜像 → 推 ACR → SSH 服务器 pull + compose up
 #
-# 仅 paladnix 触发的推送才会执行部署步骤（与 space4-backend 同风格）。
+# 2026-12-12 改造：镜像构建从「服务器本地 compose build」迁移到 GitHub Actions。
+#   原因：服务器本地构建与运行中的服务抢 CPU/内存/磁盘（dev 宿主机曾因构建
+#   吃光磁盘导致整机失联数小时）；且镜像不入 registry 无法回滚。
+#   服务器现在只做 docker pull + up，是纯运行节点。
 #
 # 前置条件（一次性，在宿主机上执行 scripts/setup-host-ubuntu22.sh 完成）：
 #   1. 宿主机已安装 docker + docker compose v2，当前用户在 docker 组
 #   2. ~/.hermes/.env 已配置 API_SERVER_KEY / API_SERVER_HOST / API_SERVER_PORT
 #      及各模型 provider 的 API Key（OPENAI_API_KEY 等）
-#   3. ~/env/hermes.env 中可放 ACR_* 等私有镜像仓库凭证（如有）
+#   3. ~/env/hermes.env 中放 ACR_* 私有镜像仓库凭证（服务器拉取镜像用）
 #   4. 防火墙仅放行 codeshark 后端公网 IP 到 8642
 #
 # GH 仓库 settings → environments → 新建 environment "hermes-product"，并配置：
@@ -16,6 +19,11 @@
 #     HERMES_USER   — 部署用户名（在 docker 组）
 #   secrets:
 #     HERMES_DEPLOY_KEY — 上述用户的 SSH 私钥
+#
+# GH 仓库 settings → secrets（仓库级，构建推送 ACR 用）：
+#     ACR_REGISTRY  — 如 crpi-xxx.cn-shanghai.personal.cr.aliyuncs.com
+#     ACR_USERNAME  — ACR 用户名
+#     ACR_PASSWORD  — ACR 密码
 
 name: Build and Deploy Hermes (Server)
 
@@ -24,37 +32,55 @@ on:
     branches: [ "master" ]
   workflow_dispatch:
 
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    environment: hermes-product
+env:
+  # 命名空间固定 my_workflow；基础镜像（uv/gosu/debian）已由 docker-image-sync
+  # 规则同步到同一命名空间，路径中的 / 转换为 -（见 docker-compose.yml 默认值）
+  ACR_REGISTRY: crpi-vz0a3h0d9w77e3sp.cn-shanghai.personal.cr.aliyuncs.com
+  IMAGE: crpi-vz0a3h0d9w77e3sp.cn-shanghai.personal.cr.aliyuncs.com/my_workflow/hermes-agent
 
+jobs:
+  build-push:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
 
-      - name: Create deployment package
-        run: |
-          # 输出到 workspace 外面，避免 tar 读写同一目录导致 "file changed as we read it"
-          tar --exclude='./.git' \
-              --exclude='./.github' \
-              --exclude='./node_modules' \
-              --exclude='**/node_modules' \
-              --exclude='./.venv' \
-              --exclude='**/__pycache__' \
-              --exclude='**/*.pyc' \
-              --exclude='./web/dist' \
-              --exclude='./ui-tui/dist' \
-              --exclude='./hermes_cli/web_dist' \
-              --exclude='./.webpack-cache' \
-              --exclude='./tinker-atropos' \
-              -czf "${RUNNER_TEMP}/hermes-deploy.tar.gz" -C . .
-          mv "${RUNNER_TEMP}/hermes-deploy.tar.gz" ./hermes-deploy.tar.gz
-          ls -lh hermes-deploy.tar.gz
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
-      - name: Copy package to server
+      - name: Login to ACR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.ACR_REGISTRY }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      # GH runner 海外网络：apt/npm/pypi 走官方源（Dockerfile 里 APT_MIRROR
+      # 等 build args 保持默认空即可）；基础镜像直接用 Dockerfile 的
+      # ghcr.io/dockerhub pin 地址，不经 ACR 中转。
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          push: true
+          platforms: linux/amd64
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha,scope=hermes-amd64
+          cache-to: type=gha,mode=max,scope=hermes-amd64
+
+  deploy:
+    needs: build-push
+    runs-on: ubuntu-latest
+    environment: hermes-product
+    steps:
+      - name: Copy compose file to server
         if: ${{ github.triggering_actor == 'paladnix' }}
         uses: appleboy/scp-action@master
         with:
@@ -62,8 +88,8 @@ jobs:
           username: ${{ vars.HERMES_USER }}
           key: ${{ secrets.HERMES_DEPLOY_KEY }}
           port: 22
-          source: "hermes-deploy.tar.gz"
-          target: "/tmp/"
+          source: "docker-compose.yml"
+          target: "/tmp/hermes-compose/"
 
       - name: Deploy on server
         if: ${{ github.triggering_actor == 'paladnix' }}
@@ -73,62 +99,41 @@ jobs:
           username: ${{ vars.HERMES_USER }}
           key: ${{ secrets.HERMES_DEPLOY_KEY }}
           port: 22
-          command_timeout: 60m
+          command_timeout: 30m
           script: |
             set -e
             PROJECT_DIR="/home/${{ vars.HERMES_USER }}/hermes-agent"
-            DATA_DIR="/home/${{ vars.HERMES_USER }}/.hermes"
             ENV_FILE="/home/${{ vars.HERMES_USER }}/env/hermes.env"
+            IMAGE="${{ env.IMAGE }}"
 
-            echo "==> Refreshing source at $PROJECT_DIR"
-            # 注意：不能直接 rm -rf 整个项目目录，否则会丢掉 docker build 缓存的关联
-            # 我们删除源码但保留 .docker-cache 等可能的辅助目录（如果有）
-            mkdir -p $PROJECT_DIR
-            # 解压前清理旧源码（保留隐藏的状态文件，如有）
-            find $PROJECT_DIR -mindepth 1 -maxdepth 1 \
-                ! -name '.docker-cache' \
-                -exec rm -rf {} +
-            tar -xzf /tmp/hermes-deploy.tar.gz -C $PROJECT_DIR
-            rm -f /tmp/hermes-deploy.tar.gz
+            echo "==> Refreshing compose file"
+            if [ -f /tmp/hermes-compose/docker-compose.yml ]; then
+              cp /tmp/hermes-compose/docker-compose.yml "$PROJECT_DIR/docker-compose.yml"
+              rm -rf /tmp/hermes-compose
+            fi
 
-            echo "==> Ensuring data dir $DATA_DIR exists"
-            mkdir -p "$DATA_DIR"
-
-            echo "==> Loading registry credentials (if any)"
+            echo "==> Loading registry credentials and pulling image"
             if [ -f "$ENV_FILE" ]; then
               set -a; source "$ENV_FILE"; set +a
-              if [ -n "${ACR_REGISTRY:-}" ] && [ -n "${ACR_USERNAME:-}" ] && [ -n "${ACR_PASSWORD:-}" ]; then
-                docker login "$ACR_REGISTRY" -u "$ACR_USERNAME" -p "$ACR_PASSWORD"
-              fi
             fi
+            if [ -n "${ACR_REGISTRY:-}" ] && [ -n "${ACR_USERNAME:-}" ] && [ -n "${ACR_PASSWORD:-}" ]; then
+              docker login "$ACR_REGISTRY" -u "$ACR_USERNAME" -p "$ACR_PASSWORD"
+            fi
+            docker pull "$IMAGE:latest"
 
             export HERMES_UID=$(id -u)
             export HERMES_GID=$(id -g)
 
-            # 开启 BuildKit：使 Dockerfile 中 --mount=type=cache,target=/root/.cache/uv 生效
-            # （uv wheel 缓存跨构建复用，避免重复下载 asyncpg/numpy/av）。
-            export DOCKER_BUILDKIT=1
-            export COMPOSE_DOCKER_CLI_BUILD=1
-
-            echo "==> docker compose build gateway"
             cd $PROJECT_DIR
-            docker compose -f docker-compose.yml build gateway
 
-            echo "==> docker compose up -d mysql（首次启动会初始化 /data/hermes-mysql）"
-            docker compose -f docker-compose.yml up -d mysql
-
-            echo "==> docker compose up -d --force-recreate gateway dashboard"
-            # gateway depends_on mysql (service_healthy)，会等 MySQL 健康后再启动
-            # dashboard 共享同一镜像和挂载卷，必须一同重建以确保 UID 重映射和新代码生效
-            docker compose -f docker-compose.yml up -d --force-recreate gateway dashboard
+            echo "==> docker compose up -d --no-build gateway dashboard"
+            # --no-build：镜像一律来自 ACR，服务器不做任何构建
+            docker compose -f docker-compose.yml up -d --no-build gateway dashboard
 
             echo "==> docker compose up -d nginx"
-            # nginx 使用官方 nginx:alpine 镜像（无需构建），配置通过 volume 挂载
-            # 依赖 gateway 就绪后才启动
             docker compose -f docker-compose.yml up -d nginx
 
             echo "==> Running database migrations"
-            # 等待 gateway 容器就绪后执行 schema 迁移（幂等，无待处理则秒完成）
             sleep 5
             docker exec hermes hermes db migrate || echo "WARN: db migrate failed, please check manually"
 
@@ -136,7 +141,6 @@ jobs:
             docker ps --filter "name=hermes"
 
             echo "==> Verifying API server is healthy"
-            # 等待最多 30s 让 API server 起来
             for i in $(seq 1 15); do
               if curl -fsS -o /dev/null http://127.0.0.1:8642/v1/models -H "Authorization: Bearer ${API_SERVER_KEY:-dummy}" 2>/dev/null \
                  || curl -fsS -o /dev/null http://127.0.0.1:8642/health 2>/dev/null; then
@@ -147,7 +151,6 @@ jobs:
             done
 
             echo "==> Verifying nginx HTTPS proxy"
-            # 通过本地 443 验证 nginx 反代是否正常（仅当证书存在时）
             if curl -fsS -o /dev/null -k https://127.0.0.1/health 2>/dev/null; then
               echo "nginx HTTPS proxy is up."
             else
