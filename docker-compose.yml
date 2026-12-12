@@ -193,6 +193,8 @@ services:
       - ./nginx/docker-entrypoint.d/00-remove-default.sh:/docker-entrypoint.d/00-remove-default.sh:ro
       - /etc/letsencrypt:/etc/letsencrypt:ro
       - /var/www/letsencrypt:/var/www/letsencrypt:ro
+      # dev.codeshark.cn 前端静态文件（nginx 模板 root /data/Socode/server/）
+      - /data/Socode/server:/data/Socode/server:ro
     environment:
       - HERMES_DOMAIN=${HERMES_DOMAIN:-agent-h.codeshark.cn}
       - HERMES_PORT=${HERMES_PORT:-8642}
