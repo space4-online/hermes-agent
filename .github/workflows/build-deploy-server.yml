@@ -74,6 +74,9 @@ jobs:
             ${{ env.IMAGE }}:latest
           cache-from: type=gha,scope=hermes-amd64
           cache-to: type=gha,mode=max,scope=hermes-amd64
+          # ACR 个人版不支持 OCI attestation（unknown manifest class），关闭
+          provenance: false
+          sbom: false
 
   deploy:
     needs: build-push
