@@ -89,7 +89,7 @@ jobs:
           fetch-depth: 1
 
       - name: Copy compose file to server
-        if: ${{ github.triggering_actor == 'paladnix' }}
+        if: ${{ contains(fromJSON('["paladnix","bot-codeshark"]'), github.triggering_actor) }}
         uses: appleboy/scp-action@master
         with:
           host: ${{ vars.HERMES_HOST }}
@@ -100,7 +100,7 @@ jobs:
           target: "/tmp/hermes-compose/"
 
       - name: Deploy on server
-        if: ${{ github.triggering_actor == 'paladnix' }}
+        if: ${{ contains(fromJSON('["paladnix","bot-codeshark"]'), github.triggering_actor) }}
         uses: appleboy/ssh-action@master
         with:
           host: ${{ vars.HERMES_HOST }}
