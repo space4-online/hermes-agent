@@ -44,26 +44,36 @@ metadata:
 - ✅ 外部资源仅允许可信 CDN 或 data URI；图片用 data URI 或 CDN
 - 单文件 ≤ 2MB；不依赖父页面任何全局变量（postMessage 通道除外）
 
-## 产出协议（固定文件名约定）
+## 产出协议（固定目录 + 主入口约定）
 
-**每个会话的工作台文档是固定路径**：`workbench/conversation-{cid}.html`
-（cid = 当前会话 conversation_id，从平台上下文获取）。前端据此识别并展示「🧭 工作台」按钮，
-用户不依赖消息卡片也能随时打开本会话的工作台文档。
+**每个会话的工作台是固定目录，主入口是固定文件名**：
+`workbench/conversation-{cid}/index.html`（cid = 当前会话 conversation_id，从平台上下文获取）。
+前端据此识别并展示「🧭 工作台」按钮与页面页签。
 
-1. 在本地工作区目录写入固定路径文件：
-   `/opt/data/workspace/{workspace_id}/workbench/conversation-{cid}.html`
-2. 用 workspace-sync 推送：`python3 skills/codeshark/workspace-sync/scripts/ws_sync_cli.py push --path workbench/conversation-{cid}.html`
-   （推送成功后用户顶部栏出现「工作台」按钮，文件面板亦可打开）
+**多页文档**（推荐）：目录内多个 `.html`，`index.html` 为主入口，页间用**相对链接**互连：
+```html
+<a href="review.html">评审报告</a>          <!-- 同目录相对链接，前端导航桥自动拦截跳转 -->
+<a data-ws-nav="design.html">设计方案</a>    <!-- 显式标记（链接文本/语义与路径无关时用） -->
+```
+- 页间跳转由前端导航桥完成（沙箱内不做真实导航）；外部 http(s)/javascript:/# 链接会被忽略
+- 每页独立批注；页面清单由前端自动识别（目录内全部 .html）
+
+**单页文档**（简单场景）：只写 `index.html` 一个文件即可。
+
+1. 在本地工作区目录写入：`/opt/data/workspace/{workspace_id}/workbench/conversation-{cid}/index.html`（及多页时的其他 .html）
+2. 用 workspace-sync 逐个推送目录内全部文件：
+   `python3 skills/codeshark/workspace-sync/scripts/ws_sync_cli.py push --path workbench/conversation-{cid}/index.html`
+   （推送成功后用户顶部栏出现「工作台」按钮 + 页签，文件面板亦可打开）
 3. 发送 **WORKBENCH 消息**（metadata 必须包含 `file_path`）：
    - `message_type: "WORKBENCH"`
    - metadata：
-     - `file_path`: `workbench/conversation-{cid}.html`（**必须与固定路径逐字符一致**）
+     - `file_path`: `workbench/conversation-{cid}/index.html`（**必须与主入口路径逐字符一致**）
      - `title`: 文档标题（卡片主标题）
      - `summary`: 一两句话摘要（卡片副文本）
    - content 用 Markdown 写交付说明（结论、关键决策、待评审点），与卡片一起展示
 
-> 一个会话一个工作台文档：同一会话再次产出时**覆盖**该固定路径（修订语义）；
-> 若确需多份文档，副文档用 `workbench/conversation-{cid}-{suffix}.html`，但主文档始终是固定路径。
+> 一个会话一个工作台目录：同一会话再次产出时**覆盖**目录内文件（修订语义），
+> 新增页面即新增 .html 文件。旧单文件约定（workbench/conversation-{cid}.html）由前端兼容，新产出统一用目录。
 
 ## 修订协议
 
