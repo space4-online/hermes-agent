@@ -32,6 +32,7 @@ import os
 import sys
 import urllib.request
 import urllib.error
+from urllib.parse import quote
 from pathlib import Path
 from typing import Optional, Dict, List, Any
 
