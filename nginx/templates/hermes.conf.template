@@ -83,7 +83,7 @@ server {
     # video-studio 视频剪辑工作台（workspace 专属应用挂载，2026-12-20 P-app-1）
     # 前端 workspace 页 iframe 经此路径挂载；会话 cookie 同域生效
     location /video-studio/ {
-        proxy_pass http://127.0.0.1:${VIDEO_STUDIO_PORT:-8790}/;
+        proxy_pass http://127.0.0.1:${VIDEO_STUDIO_PORT}/;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
