@@ -471,7 +471,7 @@ class CodesharkAdapter(BasePlatformAdapter):
     # ── 合法的 messageType 白名单 ──
     _VALID_MESSAGE_TYPES = frozenset({
         "TEXT", "FILE", "ERROR", "TASK_EVENT",
-        "AGENT_PROGRESS", "SYSTEM_NOTICE", "CARD",
+        "AGENT_PROGRESS", "SYSTEM_NOTICE", "CARD", "WORKBENCH",
     })
 
     async def send(
@@ -548,6 +548,16 @@ class CodesharkAdapter(BasePlatformAdapter):
                 )
                 message_type = "TEXT"
                 out_meta["content_format"] = "markdown"
+
+            # ── WORKBENCH 类型校验：必须有 file_path（工作台文档在工作区文件树内的相对路径）──
+            if message_type == "WORKBENCH":
+                if "file_path" not in out_meta:
+                    logger.warning(
+                        "[Codeshark] WORKBENCH message missing file_path, fallback to TEXT"
+                    )
+                    message_type = "TEXT"
+                else:
+                    out_meta.setdefault("content_format", "markdown")
 
             payload = {
                 "senderType": "HERMES",

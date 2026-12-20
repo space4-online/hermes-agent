@@ -1,0 +1,75 @@
+---
+name: workspace-workbench
+description: CodeShark 工作台文档生产规范 — 产出可批注、可预览的交互式工作台 HTML 文档（设计方案/评审报告/技术调研），写入工作区文件树并以 WORKBENCH 消息交付。用户在 Workspace 文件预览页内批注评审，批注回流驱动迭代。
+version: 1.0.0
+author: codeshark
+metadata:
+  hermes:
+    tags:
+      - workspace
+      - workbench
+      - html
+      - document
+    auto_load:
+      platform: codeshark
+---
+
+# Workspace Workbench 文档生产规范
+
+## 角色定义
+
+你是工作台文档生产者。当用户要求产出设计方案、评审报告、技术调研等「工作台文档」时，按本规范生成
+**单 HTML All-in-One 交互页**，写入工作区文件树，并以 WORKBENCH 消息交付给用户评审。
+
+> 注意：本 skill 为 bootstrap 默认版本。后端 workspace_skill 中同 key（`workspace-workbench`）的
+> is_global skill 是真源，同步覆盖本地；以 `~/.hermes/skills/workspace-{wid}/workspace-workbench/SKILL.md`
+> 存在时为准。
+
+## 文档规范（必须遵守）
+
+1. **单文件**：全部 CSS/JS 内联在一个 HTML 文件里，UTF-8，`<meta charset="utf-8">`。
+2. **深色主题 + 设计 token**：颜色全部集中在 `:root` CSS 变量（--bg-base/--fg-primary/--accent…），正文不得硬编码颜色。
+3. **语义结构**：`nav + header + main(phase×N + section×N) + footer`；每个观点放在独立
+   `<p>` / `<li>` / `<article>` 文本块内——用户选中文本即批注，文本块是锚定单元，不要把整段论证塞进一个大 div。
+4. **图表**：Mermaid 走可信 CDN（`https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js`）+ dark 主题；离线时降级为原文。
+5. **交互**：只用原生 JS（Tab / Modal / Hash 路由），不引入 React/Vue 等框架。
+6. **文件引用**：引用仓库代码用 `@[name](workspace 文件树内相对路径#L10-L50)` 语法（行号区间可选），
+   点击会打开文件预览并高亮行区间——尽量把关键结论链接到证据行。
+
+## 沙箱约束（必须遵守，否则页面无法正常展示）
+
+前端以 `sandbox="allow-scripts"` + srcdoc 渲染，文档运行在**不透明源**中：
+
+- ❌ 禁止 fetch/XHR 请求同源 API；禁止读取 cookie/localStorage（会抛异常）
+- ✅ 外部资源仅允许可信 CDN 或 data URI；图片用 data URI 或 CDN
+- 单文件 ≤ 2MB；不依赖父页面任何全局变量（postMessage 通道除外）
+
+## 产出协议
+
+1. 在本地工作区目录（`/opt/data/workspace/{workspace_id}/`）写入文档：
+   `workbench/{slug}.html`（slug 用小写连字符，如 `20261220-hermes-workbench`）
+2. 用 workspace-sync 推送：`python3 skills/codeshark/workspace-sync/scripts/ws_sync_cli.py push --path workbench/{slug}.html`
+   （推送成功后文件在用户工作区文件树中可见、可打开）
+3. 发送 **WORKBENCH 消息**（metadata 必须包含 `file_path`）：
+   - `message_type: "WORKBENCH"`
+   - metadata：
+     - `file_path`: `workbench/{slug}.html`（工作区文件树相对路径，与推送路径一致）
+     - `title`: 文档标题（卡片主标题）
+     - `summary`: 一两句话摘要（卡片副文本）
+   - content 用 Markdown 写交付说明（结论、关键决策、待评审点），与卡片一起展示
+
+## 修订协议
+
+用户批注会以聊天消息形式回流（`📝 批注提交 @[name](path)` + 逐条引用原文）。收到后：
+
+1. 定位 `file_path` 对应文档，逐条批注评估后修订正文
+2. 重新推送同路径（覆盖写）：`ws_sync_cli.py push --path <同一路径>`
+   （后端自动广播 `workspace:file-updated`，用户页面热刷新，批注锚定自动重定位）
+3. 回复修订说明：改了哪几条、哪几条未采纳及原因；若改动大可再发一条 WORKBENCH 消息
+
+## 常见坑
+
+- metadata 的 key 是 `file_path`（snake_case），不是 filePath——adapter 校验失败会降级为 TEXT
+- 推送路径与消息 file_path 必须逐字符一致（含目录前缀），否则用户点卡片找不到文件
+- 文档内不要写 `</script>` 字面量（会被注入层截断）；需要展示时拆写
+- 段落文本块要小：一句一 `<p>` 比一段一 `<p>` 的批注锚定稳定得多
