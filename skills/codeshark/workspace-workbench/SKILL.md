@@ -44,19 +44,26 @@ metadata:
 - ✅ 外部资源仅允许可信 CDN 或 data URI；图片用 data URI 或 CDN
 - 单文件 ≤ 2MB；不依赖父页面任何全局变量（postMessage 通道除外）
 
-## 产出协议
+## 产出协议（固定文件名约定）
 
-1. 在本地工作区目录（`/opt/data/workspace/{workspace_id}/`）写入文档：
-   `workbench/{slug}.html`（slug 用小写连字符，如 `20261220-hermes-workbench`）
-2. 用 workspace-sync 推送：`python3 skills/codeshark/workspace-sync/scripts/ws_sync_cli.py push --path workbench/{slug}.html`
-   （推送成功后文件在用户工作区文件树中可见、可打开）
+**每个会话的工作台文档是固定路径**：`workbench/conversation-{cid}.html`
+（cid = 当前会话 conversation_id，从平台上下文获取）。前端据此识别并展示「🧭 工作台」按钮，
+用户不依赖消息卡片也能随时打开本会话的工作台文档。
+
+1. 在本地工作区目录写入固定路径文件：
+   `/opt/data/workspace/{workspace_id}/workbench/conversation-{cid}.html`
+2. 用 workspace-sync 推送：`python3 skills/codeshark/workspace-sync/scripts/ws_sync_cli.py push --path workbench/conversation-{cid}.html`
+   （推送成功后用户顶部栏出现「工作台」按钮，文件面板亦可打开）
 3. 发送 **WORKBENCH 消息**（metadata 必须包含 `file_path`）：
    - `message_type: "WORKBENCH"`
    - metadata：
-     - `file_path`: `workbench/{slug}.html`（工作区文件树相对路径，与推送路径一致）
+     - `file_path`: `workbench/conversation-{cid}.html`（**必须与固定路径逐字符一致**）
      - `title`: 文档标题（卡片主标题）
      - `summary`: 一两句话摘要（卡片副文本）
    - content 用 Markdown 写交付说明（结论、关键决策、待评审点），与卡片一起展示
+
+> 一个会话一个工作台文档：同一会话再次产出时**覆盖**该固定路径（修订语义）；
+> 若确需多份文档，副文档用 `workbench/conversation-{cid}-{suffix}.html`，但主文档始终是固定路径。
 
 ## 修订协议
 
