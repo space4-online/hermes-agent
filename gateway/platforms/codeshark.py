@@ -60,7 +60,13 @@ class CodesharkAdapter(BasePlatformAdapter):
 
     消息接收：后端 POST /incoming 推送用户消息到此 adapter
     消息回复：调用后端 Bot API POST /v2/workspace/bot/{wid}/messages
+    流式回复：GatewayStreamConsumer 先 send 建一条消息，再 edit_message 原地更新正文
     """
+
+    # 支持编辑已发送消息（流式输出原地更新）
+    SUPPORTS_MESSAGE_EDITING = True
+    # 后端 workspace_message.content 为 MySQL TEXT(65535 bytes)，预留 UTF-8 中文膨胀空间
+    MAX_MESSAGE_LENGTH = 16000
 
     def __init__(self, config: PlatformConfig):
         super().__init__(config, Platform.CODESHARK)
@@ -112,6 +118,8 @@ class CodesharkAdapter(BasePlatformAdapter):
         # 零信任代理令牌：每条消息携带，Agent 用完后丢弃
         self._delegation_token: Optional[str] = None
         self._delegation_expires: float = 0
+        # 当前令牌对应的发送者 userId（用于令牌过期时刷新）
+        self._delegation_user_id: Optional[int] = None
 
         # 工作区 → 后端环境映射：{workspace_id: env_name}
         # 进程重启后由后续消息重建
@@ -386,6 +394,10 @@ class CodesharkAdapter(BasePlatformAdapter):
             # 零信任代理令牌：从消息中提取，用于后续 API 调用
             self._delegation_token = body.get("delegation_token")
             self._delegation_expires = body.get("delegation_expires", 0)
+            try:
+                self._delegation_user_id = int(sender_id) if str(sender_id).isdigit() else None
+            except (ValueError, TypeError):
+                self._delegation_user_id = None
 
             # Skill 同步：后台异步执行，不阻塞消息处理链路
             # - 首次 session：全量拉取
@@ -583,42 +595,116 @@ class CodesharkAdapter(BasePlatformAdapter):
             if self._delegation_token:
                 headers["X-Bot-Proxy-Token"] = self._delegation_token
 
-            if self._http_session and not self._http_session.closed:
-                async with self._http_session.post(url, json=payload, headers=headers) as resp:
-                    if resp.status == 401 and self._delegation_token:
-                        # 令牌过期，用 Bot 身份续期
-                        refresh_url = f"{_api_base}/v2/workspace/bot/delegation/refresh"
-                        refresh_headers = {"Content-Type": "application/json", "X-Bot-Api-Key": bot_api_key}
-                        try:
-                            async with self._http_session.post(refresh_url,
-                                    json={"userId": int(sender_id)}, headers=refresh_headers) as r:
-                                if r.status == 200:
-                                    data = await r.json()
-                                    new_token = data.get("data", {}).get("delegation_token")
-                                    if new_token:
-                                        self._delegation_token = new_token
-                                        headers["X-Bot-Proxy-Token"] = new_token
-                                        resp = await self._http_session.post(url, json=payload, headers=headers)
-                        except Exception:
-                            pass  # 续期失败，以 Bot 身份继续
+            if not self._http_session or self._http_session.closed:
+                logger.warning("[Codeshark] HTTP session not available for send()")
+                return SendResult(success=False, error="HTTP session unavailable")
 
+            for attempt in range(2):
+                async with self._http_session.post(url, json=payload, headers=headers) as resp:
+                    if resp.status == 401 and attempt == 0 and self._delegation_token:
+                        # 令牌过期，用 Bot 身份续期后重试一次
+                        new_token = await self._refresh_delegation_token(_api_base, bot_api_key)
+                        if new_token:
+                            self._delegation_token = new_token
+                            headers["X-Bot-Proxy-Token"] = new_token
+                            continue
                     if resp.status == 200:
                         data = await resp.json()
                         msg_id = str(data.get("data", {}).get("id", ""))
                         return SendResult(success=True, message_id=msg_id)
-                    else:
-                        body = await resp.text()
-                        logger.warning(
-                            "[Codeshark] Bot API returned %d | wid=%s body=%s",
-                            resp.status, workspace_id, body[:200],
-                        )
-                        return SendResult(success=False, error=f"HTTP {resp.status}")
-            else:
-                logger.warning("[Codeshark] HTTP session not available for send()")
-                return SendResult(success=False, error="HTTP session unavailable")
+                    body = await resp.text()
+                    logger.warning(
+                        "[Codeshark] Bot API returned %d | wid=%s body=%s",
+                        resp.status, workspace_id, body[:200],
+                    )
+                    return SendResult(success=False, error=f"HTTP {resp.status}")
+            return SendResult(success=False, error="send retry exhausted")
 
         except Exception as e:
             logger.error("[Codeshark] send() failed: %s", e, exc_info=True)
+            return SendResult(success=False, error=str(e))
+
+    async def _refresh_delegation_token(self, api_base: str, bot_api_key: str) -> Optional[str]:
+        """用 Bot 身份刷新零信任代理令牌（10 分钟过期）。"""
+        if self._delegation_user_id is None or not self._http_session or self._http_session.closed:
+            return None
+        refresh_url = f"{api_base}/v2/workspace/bot/delegation/refresh"
+        refresh_headers = {"Content-Type": "application/json", "X-Bot-Api-Key": bot_api_key}
+        try:
+            async with self._http_session.post(
+                    refresh_url, json={"userId": int(self._delegation_user_id)},
+                    headers=refresh_headers) as r:
+                if r.status == 200:
+                    data = await r.json()
+                    return data.get("data", {}).get("delegation_token")
+        except Exception as e:
+            logger.debug("[Codeshark] delegation refresh failed: %s", e)
+        return None
+
+    async def edit_message(
+        self,
+        chat_id: str,
+        message_id: str,
+        content: str,
+        *,
+        finalize: bool = False,
+    ) -> SendResult:
+        """流式输出：原地更新已存在的后端消息正文（不新增消息）。
+
+        GatewayStreamConsumer 通过本方法把逐步累积的 token 写回同一条 workspace_message，
+        后端更新 DB 后经 SSE 推送 message_update 事件，前端实现打字机式逐段渲染。
+        """
+        try:
+            _parts = chat_id.split(":") if ":" in chat_id else [chat_id]
+            workspace_id = _parts[1] if len(_parts) >= 2 else _parts[0]
+            conversation_id = _parts[2] if len(_parts) >= 3 else None
+
+            backend = self._get_backend(workspace_id)
+            bot_api_url = backend["bot_api_url"]
+            bot_api_key = backend["bot_api_key"]
+            if not bot_api_url:
+                logger.warning("[Codeshark] bot_api_url not configured for workspace %s", workspace_id)
+                return SendResult(success=False, error="bot_api_url not configured")
+
+            try:
+                content = self._format_for_platform(content)
+            except Exception as fmt_err:
+                logger.error("[Codeshark] edit_message format failed: %s", fmt_err, exc_info=True)
+
+            payload = {"content": content}
+            _api_base = bot_api_url.rstrip('/')
+            _cid = conversation_id or f"default-{workspace_id}"
+            url = f"{_api_base}/v2/workspace/{workspace_id}/conversation/{_cid}/messages/{message_id}/edit"
+            headers = {
+                "Content-Type": "application/json",
+                "X-Bot-Api-Key": bot_api_key,
+            }
+            if self._delegation_token:
+                headers["X-Bot-Proxy-Token"] = self._delegation_token
+
+            if not self._http_session or self._http_session.closed:
+                return SendResult(success=False, error="HTTP session unavailable")
+
+            for attempt in range(2):
+                async with self._http_session.post(url, json=payload, headers=headers) as resp:
+                    if resp.status == 401 and attempt == 0 and self._delegation_token:
+                        new_token = await self._refresh_delegation_token(_api_base, bot_api_key)
+                        if new_token:
+                            self._delegation_token = new_token
+                            headers["X-Bot-Proxy-Token"] = new_token
+                            continue
+                    if resp.status == 200:
+                        return SendResult(success=True, message_id=str(message_id))
+                    body = await resp.text()
+                    logger.warning(
+                        "[Codeshark] edit_message returned %d | wid=%s mid=%s body=%s",
+                        resp.status, workspace_id, message_id, body[:200],
+                    )
+                    return SendResult(success=False, error=f"HTTP {resp.status}")
+            return SendResult(success=False, error="edit_message retry exhausted")
+
+        except Exception as e:
+            logger.error("[Codeshark] edit_message() failed: %s", e, exc_info=True)
             return SendResult(success=False, error=str(e))
 
     # ────────────────────────────────────────────────────────────

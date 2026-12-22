@@ -13960,9 +13960,16 @@ class GatewayRunner:
                     _adapter_supports_edit = getattr(_adapter, "SUPPORTS_MESSAGE_EDITING", True)
                     _effective_cursor = _scfg.cursor if _adapter_supports_edit else ""
                     _buffer_only = False
+                    _edit_interval = _scfg.edit_interval
+                    _buffer_threshold = _scfg.buffer_threshold
                     if source.platform == Platform.MATRIX:
                         _effective_cursor = ""
                         _buffer_only = True
+                    elif source.platform == Platform.CODESHARK:
+                        # 前端逐段渲染打字机效果：约 6~7 次/秒的增量刷新，避免每 token 一次编辑
+                        _edit_interval = 0.15
+                        _buffer_threshold = 10 ** 9
+                        _effective_cursor = "▍"
                     # Fresh-final applies to Telegram only — other
                     # platforms either edit in place cheaply (Discord,
                     # Slack) or don't have the timestamp-on-edit
@@ -13973,8 +13980,8 @@ class GatewayRunner:
                         else 0.0
                     )
                     _consumer_cfg = StreamConsumerConfig(
-                        edit_interval=_scfg.edit_interval,
-                        buffer_threshold=_scfg.buffer_threshold,
+                        edit_interval=_edit_interval,
+                        buffer_threshold=_buffer_threshold,
                         cursor=_effective_cursor,
                         buffer_only=_buffer_only,
                         fresh_final_after_seconds=_fresh_final_secs,
@@ -14784,9 +14791,16 @@ class GatewayRunner:
                         # as a visible tofu/white-box artifact.  Keep
                         # streaming text on Matrix, but suppress the cursor.
                         _buffer_only = False
+                        _edit_interval = _scfg.edit_interval
+                        _buffer_threshold = _scfg.buffer_threshold
                         if source.platform == Platform.MATRIX:
                             _effective_cursor = ""
                             _buffer_only = True
+                        elif source.platform == Platform.CODESHARK:
+                            # 前端逐段渲染打字机效果：约 6~7 次/秒的增量刷新
+                            _edit_interval = 0.15
+                            _buffer_threshold = 10 ** 9
+                            _effective_cursor = "▍"
                         # Fresh-final applies to Telegram only — other
                         # platforms either edit in place cheaply or don't
                         # have the edit-timestamp-stays-stale problem.
@@ -14797,8 +14811,8 @@ class GatewayRunner:
                             else 0.0
                         )
                         _consumer_cfg = StreamConsumerConfig(
-                            edit_interval=_scfg.edit_interval,
-                            buffer_threshold=_scfg.buffer_threshold,
+                            edit_interval=_edit_interval,
+                            buffer_threshold=_buffer_threshold,
                             cursor=_effective_cursor,
                             buffer_only=_buffer_only,
                             fresh_final_after_seconds=_fresh_final_secs,

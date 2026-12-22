@@ -83,6 +83,8 @@ _PLATFORM_DEFAULTS: dict[str, dict[str, Any]] = {
     # Tier 1 — full edit support, personal/team use
     "telegram":    {**_TIER_HIGH, "tool_progress": "new"},
     "discord":     _TIER_HIGH,
+    # CodeShark workspace：前端支持 SSE 增量渲染，默认开启流式输出（打字机效果）
+    "codeshark":   {"streaming": True},
 
     # Tier 2 — edit support, often customer/workspace channels
     # Slack: tool_progress off by default — Bolt posts cannot be edited like CLI;
