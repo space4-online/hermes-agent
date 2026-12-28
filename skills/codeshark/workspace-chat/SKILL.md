@@ -135,7 +135,28 @@ metadata:
 
 ## 工作区文件规范
 
-当你使用 `write_file` 工具生成文件时，必须遵循以下目录规范：
+当你使用 `write_file` 工具生成或修改文件时，必须同时遵守「文件归属」与「同步流程」两部分规范。
+
+### 文件归属（强制）
+
+工作区文件分为两类，后端按路径自动分类，前端按「工作区公共文件 / 本会话文件 / 其他会话文件」分组展示：
+
+| 归属 | 路径规则 | 可见范围 | 典型内容 |
+|------|----------|----------|----------|
+| **会话独立文件**（默认） | `workbench/conversation-{cid}/...` | 仅当前会话（本会话文件） | 工作台 HTML、分析报告、生成代码/数据、图表/图片、临时交付物 |
+| **工作区公共文件** | 其余所有路径（根目录或共享目录） | 所有会话 / 工作区成员 | 团队共享文档、跨会话复用的公共素材、用户明确要求公开的文件 |
+
+- `cid` = 当前会话的 `conversation_id`（平台上下文 / channel prompt 中给出；缺失时可用 `GET /api/v2/workspace/{wid}/conversations` 反查当前会话 id）。
+- **默认所有产出都放会话独立目录**：`workbench/conversation-{cid}/...`。例如：
+  - 工作台文档：`workbench/conversation-{cid}/index.html`
+  - 分析报告：`workbench/conversation-{cid}/analysis/report.md`
+  - 生成文件：`workbench/conversation-{cid}/generated/code.py`
+  - 临时/素材：`workbench/conversation-{cid}/temp/...`、`workbench/conversation-{cid}/assets/...`
+- **禁止**把当前会话产出放在工作区根目录或根级共享目录（如根下 `analysis/`、`generated/`、`reports/`、`temp/`）——那会被归为工作区公共文件，所有会话都能看到。
+- 只有内容**明确用于工作区级共享**或用户明确要求公共文件时，才写入工作区公共路径；不确定时按会话独立处理。
+- 不要读取、创建或修改其他会话的目录（`workbench/conversation-<other-cid>/...`），除非用户明确要求处理该会话的文件。
+- 修改已存在的文件时保持原路径；推送时传同一相对路径，保留 `workbench/conversation-{cid}/` 前缀。
+- 旧约定单文件 `workbench/conversation-{cid}.html` 仍兼容，但新产出统一用目录形式，不要再新建旧格式。
 
 ### 标准工作目录
 
@@ -147,13 +168,9 @@ metadata:
 
 **规则**：
 1. **禁止写入 `/opt/data/` 根目录** — 所有生成的文件必须放在 `workspace/{workspace_id}/` 子目录下
-2. **按类型分子目录**（建议）：
-   - `analysis/` — 代码分析报告
-   - `generated/` — 自动生成的代码 / 文档
-   - `reports/` — 报告类输出
-   - `temp/` — 临时文件
-3. **文件命名**：使用有意义的英文名 + 扩展名，如 `user-service-analysis.md`
-4. **workspace_id** 从当前对话上下文中获取（系统会在会话初始化时告知）
+2. **按归属选路径**：会话产出放 `workbench/conversation-{cid}/...`（默认）；仅公共文件才放工作区根目录或共享目录
+3. **文件命名**：使用有意义的英文名 + 扩展名，如 `user-service-analysis.md`（文件名用 ASCII，避免 `X-File-Path` header 编码问题）
+4. **workspace_id / conversation_id** 从当前对话上下文中获取（系统会在会话初始化时通过 channel prompt 告知）
 
 ### 文件同步流程（与 OSS 双向同步）
 
@@ -191,8 +208,9 @@ python3 skills/codeshark/workspace-sync/scripts/ws_sync_cli.py status --workspac
 
 1. 不要跳过 init — 否则可能覆盖队友已推送到 OSS 的文件
 2. push 失败时重试一次，仍失败则告知用户
-3. 路径参数必须用相对路径（如 `analysis/report.md`），不要包含绝对路径前缀
-4. 工作区文件持久化到 OSS，容器重启不会丢失
+3. 路径参数必须用相对路径（如 `workbench/conversation-{cid}/analysis/report.md`），不要包含绝对路径前缀
+4. 推送路径必须与文件归属一致，保留 `workbench/conversation-{cid}/` 前缀，不要把会话产出推到公共目录
+5. 工作区文件持久化到 OSS，容器重启不会丢失
 
 ### 文件存储说明
 
@@ -202,8 +220,9 @@ python3 skills/codeshark/workspace-sync/scripts/ws_sync_cli.py status --workspac
 ### 示例
 
 ```
-✅ 正确: /opt/data/workspace/1/generated/test.md
-✅ 正确: /opt/data/workspace/1/analysis/UserService-review.md
+✅ 正确（会话独立）: /opt/data/workspace/1/workbench/conversation-3/generated/test.md
+✅ 正确（工作区公共，仅公共共享内容）: /opt/data/workspace/1/shared/team-guide.md
+❌ 错误（会话产出放公共目录）: /opt/data/workspace/1/generated/test.md
 ❌ 错误: /opt/data/test.md
 ❌ 错误: /tmp/output.html
 ```

@@ -50,6 +50,14 @@ metadata:
 `workbench/conversation-{cid}/index.html`（cid = 当前会话 conversation_id，从平台上下文获取）。
 前端据此识别并展示「🧭 工作台」按钮与页面页签。
 
+### 文件归属（强制）
+
+- 本规范产出的工作台文档属于**会话独立文件**，必须放在 `workbench/conversation-{cid}/...` 下；旧单文件 `workbench/conversation-{cid}.html` 仅兼容历史，不要新建。
+- 同一会话的其他产出（分析报告、生成代码/数据、素材图片、临时文件等）默认也是会话独立文件，统一放到 `workbench/conversation-{cid}/` 下的对应子目录（如 `workbench/conversation-{cid}/analysis/`、`.../reports/`、`.../generated/`、`.../assets/`、`.../temp/`）。
+- **不要**把会话产出放在工作区根目录或根级 `analysis/`、`generated/`、`reports/`、`temp/`：后端只把 `workbench/conversation-{cid}/...` 识别为会话独立文件，其余路径都是工作区公共文件，所有会话都可见。
+- 只有明确供工作区所有会话共享的内容或用户明确要求公共文件时，才写入工作区公共路径；不确定时按会话独立处理。
+- 不要读写其他会话的 `workbench/conversation-<other-cid>/...`，除非用户明确要求处理该会话的文件。
+
 **多页文档**（推荐）：目录内多个 `.html`，`index.html` 为主入口，页间用**相对链接**互连：
 ```html
 <a href="review.html">评审报告</a>          <!-- 同目录相对链接，前端导航桥自动拦截跳转 -->
@@ -88,5 +96,6 @@ metadata:
 
 - metadata 的 key 是 `file_path`（snake_case），不是 filePath——adapter 校验失败会降级为 TEXT
 - 推送路径与消息 file_path 必须逐字符一致（含目录前缀），否则用户点卡片找不到文件
+- 工作台及本会话其他文件都必须带 `workbench/conversation-{cid}/` 前缀；漏掉前缀会落到工作区公共文件（所有会话可见）
 - 文档内不要写 `</script>` 字面量（会被注入层截断）；需要展示时拆写
 - 段落文本块要小：一句一 `<p>` 比一段一 `<p>` 的批注锚定稳定得多

@@ -32,6 +32,23 @@ metadata:
 | `pull-all` | 全量拉取 OSS 覆盖本地 |
 | `status` | 对比本地与 OSS 差异 |
 
+## 文件归属与目录规范（强制）
+
+工作区文件按**相对路径**分为两类（后端按 `^workbench/conversation-(\d+)(?:/.*|\.html)$` 自动识别）：
+
+| 归属 | 路径规则 | 可见范围 | 典型内容 |
+|------|----------|----------|----------|
+| **会话独立文件**（默认） | `workbench/conversation-{cid}/...` | 仅当前会话（前端「本会话文件」） | 工作台 HTML、分析报告、生成代码/数据、素材、临时交付物 |
+| **工作区公共文件** | 其余所有路径（根目录或共享目录） | 所有会话 / 工作区成员 | 团队共享文档、跨会话公共素材、用户明确要求公开的文件 |
+
+- `cid` = 当前会话的 `conversation_id`（平台上下文 / channel prompt 中给出；缺失时可用 `GET /api/v2/workspace/{wid}/conversations` 反查）。
+- **默认所有会话产出都放会话独立目录**：`workbench/conversation-{cid}/...`，例如 `workbench/conversation-{cid}/analysis/report.md`、`workbench/conversation-{cid}/generated/code.py`。
+- **禁止**把会话产出放在工作区根目录或根级 `analysis/`、`generated/`、`reports/`、`temp/` —— 那些是工作区公共文件，所有会话都可见。
+- 只有明确用于工作区级共享或用户明确要求公共文件时，才写入工作区公共路径；不确定时按会话独立处理。
+- 不要读写其他会话的 `workbench/conversation-<other-cid>/...`，除非用户明确要求处理该会话的文件。
+- 旧单文件约定 `workbench/conversation-{cid}.html` 仍向后兼容，但新产出统一用目录形式，不要再新建。
+- 修改已有文件保持原路径；push 时传同一相对路径，保留 `workbench/conversation-{cid}/` 前缀。
+
 ## 使用方式
 
 脚本位置: `skills/codeshark/workspace-sync/scripts/ws_sync_cli.py`
@@ -44,8 +61,8 @@ export CODESHARK_BOT_API_KEY="your-key"
 # 启动时：拉取已有文件
 python3 ws_sync_cli.py init --workspace-id {workspace_id}
 
-# 写入后：上传单个文件
-python3 ws_sync_cli.py push --workspace-id {workspace_id} --path analysis/report.md
+# 写入后：上传单个文件（相对路径，保留归属前缀）
+python3 ws_sync_cli.py push --workspace-id {workspace_id} --path workbench/conversation-{cid}/analysis/report.md
 
 # 批量：一次性推送所有变更
 python3 ws_sync_cli.py push-all --workspace-id {workspace_id}
@@ -61,6 +78,7 @@ python3 ws_sync_cli.py status --workspace-id {workspace_id}
 3. **push 失败重试一次** — 网络抖动容错，仍失败则告知用户
 4. **不覆盖未变更文件** — push-all 通过 SHA256 对比跳过无变更文件
 5. **所有路径均相对于 workspace 根目录** — 不要包含 `/opt/data/workspace/{wid}/` 前缀
+6. **路径必须符合文件归属规则** — 会话产出必须带 `workbench/conversation-{cid}/` 前缀，不要推到公共目录
 
 ## 认证
 
@@ -72,9 +90,15 @@ python3 ws_sync_cli.py status --workspace-id {workspace_id}
 
 ```
 /opt/data/workspace/{workspace_id}/
-  .workspace_sync_state.json    ← 本地同步状态（SHA256、size、路径）
-  analysis/
-    report.md
-  generated/
-    code.py
+  .workspace_sync_state.json          ← 本地同步状态（SHA256、size、路径）
+  workbench/
+    conversation-{cid}/               ← 会话独立文件（默认）
+      index.html
+      analysis/
+        report.md
+      generated/
+        code.py
+      assets/
+  shared/                             ← 工作区公共文件（仅显式共享内容才写入）
+    team-guide.md
 ```

@@ -442,11 +442,37 @@ class CodesharkAdapter(BasePlatformAdapter):
                 f" --api-key {api_key}"
                 f" --workspace-id {workspace_id}"
             )
+            cid = conversation_id or "<cid>"
+            cid_hint = (
+                f"Conversation ID: {conversation_id}. "
+                if conversation_id
+                else f"Conversation ID: not provided — resolve it via GET /api/v2/workspace/{workspace_id}/conversations before writing conversation files. "
+            )
             channel_prompt = (
-                f"Workspace {workspace_id}. Work dir: {workspace_dir}/. "
-                f"Use this dir for all file ops. "
+                f"Workspace {workspace_id}. {cid_hint}"
+                f"Work dir: {workspace_dir}/. Use relative paths inside this dir for all file ops. "
                 f"On start: {sync_base} init. "
-                f"After write_file: {sync_base} push --path <path>."
+                f"After write_file: {sync_base} push --path <relative-path>.\n"
+                "Workspace file scope rule (MUST follow):\n"
+                "- Every workspace file belongs to one of two scopes: workspace PUBLIC files or "
+                "CONVERSATION-PRIVATE files. The backend classifies a path as conversation-private ONLY when "
+                f"it is under `workbench/conversation-{cid}/...` (legacy single file "
+                f"`workbench/conversation-{cid}.html` is also treated as conversation-private; do not create new legacy flat files). "
+                "All other paths are workspace-public and visible to every conversation.\n"
+                "- Default rule: anything you generate for the current request/conversation is conversation-private. "
+                f"Write it under `workbench/conversation-{cid}/...` — e.g. "
+                f"`workbench/conversation-{cid}/index.html` for workbench docs, and "
+                f"`workbench/conversation-{cid}/analysis/...`, `workbench/conversation-{cid}/reports/...`, "
+                f"`workbench/conversation-{cid}/generated/...`, `workbench/conversation-{cid}/temp/...`, "
+                f"`workbench/conversation-{cid}/assets/...` for other outputs. "
+                "Do NOT put conversation-private outputs in the workspace root or shared directories such as "
+                "`analysis/`, `generated/`, `reports/`, `temp/` at the workspace root.\n"
+                "- Use workspace-public paths (workspace root or shared dirs) ONLY when the content is explicitly "
+                "meant for workspace-wide/team sharing or the user explicitly asks for a public file. "
+                "If unsure, treat the file as conversation-private.\n"
+                "- Never read, create, or modify another conversation's directory (`workbench/conversation-<other-cid>/...`) "
+                "unless the user explicitly asks for that conversation's file. When editing an existing workspace file, "
+                "keep its existing path; when pushing, pass the exact relative path and preserve the scope prefix."
             )
             event = MessageEvent(
                 text=text,
